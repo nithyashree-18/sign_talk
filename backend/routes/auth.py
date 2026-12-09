@@ -1,8 +1,9 @@
 import hashlib
 import secrets
+import sqlite3
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from db import get_db
 
@@ -42,6 +43,25 @@ class RegisterIn(BaseModel):
     email: str
     password: str
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Name cannot be empty")
+
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value):
+        value = value.strip().lower()
+
+        if not value:
+            raise ValueError("Email cannot be empty")
+
+        return value
 
 class LoginIn(BaseModel):
     email: str
@@ -56,22 +76,32 @@ def ping():
 @router.post("/register")
 def register(data: RegisterIn):
     if len(data.password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+        raise HTTPException(
+            status_code=400,
+            detail="Password must be at least 6 characters"
+        )
+
     email = data.email.strip().lower()
     salt = secrets.token_hex(16)
     conn = get_db()
+
     try:
         conn.execute(
             "INSERT INTO users (name, email, salt, password_hash, role) VALUES (?, ?, ?, ?, 'student')",
-            (data.name.strip(), email, salt, hash_password(data.password, salt)),
+            (data.name, email, salt, hash_password(data.password, salt)),
         )
         conn.commit()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Email already registered")
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Email already registered"
+        )
+
     finally:
         conn.close()
-    return {"ok": True}
 
+    return {"ok": True}
 
 @router.post("/login")
 def login(data: LoginIn):
